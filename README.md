@@ -18,10 +18,10 @@ In an authenticated run on 2026-12-07 it pulled 364 issues, hid 235 of them as f
 ## Install
 
 ```sh
-npm install -g realbounty      # or: npx realbounty
+npm install -g https://github.com/DasikuHp/realbounty/releases/download/v0.3.0/realbounty-0.3.0.tgz
 ```
 
-Requires Node >= 22.
+It is not on the npm registry yet; the command above installs the prebuilt package from the GitHub release. Requires Node >= 22.
 
 ## Usage
 
