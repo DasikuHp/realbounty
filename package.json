@@ -1,0 +1,38 @@
+{
+  "name": "realbounty",
+  "version": "0.3.0",
+  "description": "Find genuinely funded open-source bounties and audit contests, and filter out the AI-generated bounty-farm spam.",
+  "type": "module",
+  "bin": {
+    "realbounty": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "npm run build && node dist/cli.js",
+    "test": "vitest run",
+    "prepublishOnly": "npm run build"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "keywords": [
+    "bounty",
+    "open-source",
+    "github",
+    "algora",
+    "audit",
+    "money",
+    "oss",
+    "hacktoberfest"
+  ],
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}

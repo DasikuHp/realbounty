@@ -1,0 +1,116 @@
+# realbounty
+
+Find genuinely funded open-source bounties from your terminal, ranked by repo reputation, and **filter out the AI-generated bounty-farm spam** that now floods GitHub's bounty labels. It can also list open audit contests and push new finds to Slack or Discord.
+
+As of late 2026 the public bounty boards are hard to use: aggregator APIs come back empty, and searching GitHub's `💎 Bounty` / `bounty` labels returns mostly *bounty farms* — repos with hundreds of auto-generated issues (`[wildcard] …`, `` `task phrase` — answer N linked question(s) ``, templated `[ Bounty $8k ] Fix main.py …`) that no one ever pays. `realbounty` does the filtering for you and surfaces the real, claimable work.
+
+In an authenticated run on 2026-12-07 it pulled 364 issues, hid 235 of them as farm spam, and attached a bot-verified amount to 50 of the rest — led by `coollabsio/coolify` (68k★), `getdozer/dozer`, `highlight/highlight` (9k★) and `go-gitea/gitea` (59k★).
+
+## What makes it different
+
+- **Two sources, not one.** It searches GitHub's bounty labels **and** every open issue Algora's bot has commented on (`commenter:app/algora-pbc`) — which finds funded bounties even when the issue has no label.
+- **Reputation ranking.** It looks up every candidate repo's stars, age and archived state (one GraphQL request per 50 repos, cached for 6 hours) and ranks real projects up. A brand-new, starless repo posting bounties is treated as a farm; an archived repo is dropped.
+- **Verified rewards.** It reads the issue's comments for the funder bot's own announcement and shows **that** amount. Only the exact bot accounts count (`algora-pbc[bot]`, `opirebot[bot]`), and only their announcement comments — a human with a similar login, or the bot saying "this issue has no reward yet", does not. A self-declared amount in a title is treated as untrusted — farms fake it.
+- **Farm detection.** Known auto-generated title shapes, spam labels (`radar`, `sn`, `wildcard`), an abnormal density of bounty issues in one repo, and near-identical templated titles are filtered or down-ranked.
+- **Alert mode.** `--new` prints only rows it has not shown you before, and `--notify` posts them to a webhook, so a cron job delivers just the fresh ones.
+- **Audit contests.** `--contests` lists open contests from Sherlock, Code4rena and Cantina.
+
+## Install
+
+```sh
+npm install -g realbounty      # or: npx realbounty
+```
+
+Requires Node >= 22.
+
+## Usage
+
+```sh
+realbounty                          # top real bounties, reputation-ranked
+realbounty --lang Rust --min 200    # Rust, parsed amount >= 200
+realbounty --min-stars 500          # only well-established repos
+realbounty --sort value             # score (default) | value | stars | fresh
+realbounty --new                    # only what it has not shown you before
+realbounty --new --notify <url>     # ...and post it to Slack / Discord / any JSON webhook
+realbounty --contests               # open audit contests instead of bounties
+realbounty --json                   # machine-readable
+realbounty --all                    # include the farm/spam issues it hides
+realbounty --help
+```
+
+Auth (recommended — raises rate limits and unlocks verified amounts + reputation):
+
+- Set `GITHUB_TOKEN`, **or**
+- have the [`gh`](https://cli.github.com) CLI logged in and pass `--gh` (auto-selected when no token). The `gh` path also works behind corporate proxies.
+
+Without auth it still runs, but it reads one page per source, shows no stars, and trusts no amounts.
+
+## Alerts
+
+`--new` keeps a list of what it has already shown (in `~/.local/state/realbounty`, or `$REALBOUNTY_STATE`). Only rows that were actually shown are recorded, so anything cut off by `--limit` or `--min` comes back on the next run instead of being lost.
+
+`--notify <url>` (or the `REALBOUNTY_WEBHOOK` environment variable) POSTs the shown rows:
+
+| Webhook host | Payload |
+|---|---|
+| `hooks.slack.com` | `{ "text": … }` |
+| `discord.com` | `{ "content": … }`, cut to Discord's 2000 characters with an "…and N more" line |
+| anything else | `{ "text": …, "items": [ …the rows as JSON… ] }` |
+
+Nothing is sent when there are no rows. If the webhook rejects the message the command exits 1 and records nothing as seen, so the next run retries.
+
+Cron example — a daily Slack message with new bounties of $200+ on 500★+ repos:
+
+```sh
+0 9 * * *  REALBOUNTY_WEBHOOK=https://hooks.slack.com/services/... realbounty --new --min 200 --min-stars 500
+```
+
+There is no built-in email: it would need an SMTP dependency, and this tool has none. For email, point `--notify` at a service that turns a JSON webhook into mail.
+
+## Audit contests
+
+```sh
+realbounty --contests                 # contests that have not ended yet
+realbounty --contests --min 50000     # prize pool >= 50000
+realbounty --contests --all --sort fresh   # include ended ones, newest first
+```
+
+Sources are the platforms' public JSON feeds: Sherlock, Code4rena and Cantina. Private and invite-only contests are skipped. `--new`, `--notify`, `--json` and `--limit` work the same as for bounties. No GitHub auth is needed.
+
+## How "real vs farm" is decided
+
+| Signal | Effect |
+|---|---|
+| Funder-bot announcement (Algora / Opire) with an amount | **verified amount**, ranked up |
+| Repo ≥ 2000★ / ≥ 300★ / ≥ 50★ | strong / medium / small boost |
+| Repo archived | hidden |
+| Repo < 120 days old and < 50★ | farm (hidden) |
+| Title like `[wildcard]`, `… — answer N linked question(s)`, `` `task` — … `` | farm (hidden) |
+| Spam label (`radar`, `sn`, `wildcard`) | farm (hidden) |
+| ≥ 15 bounty issues in one repo per pull | hidden, **unless** the repo has ≥ 1000★ and is ≥ 1 year old |
+| ≥ 5 near-identical templated titles in one repo | down-ranked (not hidden) |
+| Amount only in the issue title | shown as unverified, not rewarded |
+| Reactions / comments / updated recently | ranked up |
+| Already assigned | ranked down |
+
+The density rule is strict on purpose: farms collect stars quickly (one had 569★ at seven months old), so a repo needs both an audience and a year of history before "many bounties" stops counting against it. The repeated-title rule only down-ranks, because only a human can tell a legitimate bulk poster from a farm.
+
+## Limitations (honest)
+
+- GitHub's search API is the only live bounty source. Algora's own API returns no open bounties, and Opire/IssueHunt render client-side.
+- A funder-bot comment shows a reward was announced, not that it is still unclaimed — check the issue before starting.
+- Verified amounts, stars and the density exception all need API access, so run it authenticated (`GITHUB_TOKEN` or `gh`).
+- Amounts are compared as plain numbers; currencies are not converted.
+- Audit contests: on 2026-12-07 none of the three platforms had an open contest, so the open-contest path is covered by tests on recorded data, and the parsing was checked live only against ended contests (`--contests --all`). Code4rena's feed lists nothing newer than May 2026; whether it would list a running audit is unconfirmed. CodeHawks blocks automated requests and is not included.
+- It finds opportunities; it does not claim or submit them.
+
+## Development
+
+```sh
+npm install
+npm test        # vitest, 70 tests
+npm run build   # tsc -> dist/
+npm run dev     # build, then run
+```
+
+Zero runtime dependencies. MIT licensed.
