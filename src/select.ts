@@ -25,3 +25,14 @@ export function finalize(pool: Bounty[], f: Pick<SelectFlags, "min" | "sort" | "
   else if (f.sort === "fresh") rows.sort((a, b) => +new Date(b.updatedAt) - +new Date(a.updatedAt));
   return rows.slice(0, f.limit);
 }
+
+/**
+ * Repos below this many stars are hidden by default. A funder bot's announcement shows a reward was
+ * posted, not that anyone will pay it, and on a near-starless repo that is all there is to go on.
+ */
+export const DEFAULT_MIN_STARS = 50;
+
+/** The star floor to apply: the user's `--min-stars` if given, else the default once stars are known. */
+export function resolveMinStars(explicit: number | undefined, authed: boolean): number {
+  return explicit ?? (authed ? DEFAULT_MIN_STARS : 0);
+}

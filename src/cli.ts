@@ -2,21 +2,21 @@
 import { searchBounties, enrichWithFunder, ghAvailable, getter, gqlClient, DEFAULT_LABELS } from "./github.js";
 import { enrichReputation } from "./enrich.js";
 import { remember, loadSeen, splitNew } from "./watch.js";
-import { preselect, finalize } from "./select.js";
+import { preselect, finalize, resolveMinStars } from "./select.js";
 import { rankBounties } from "./score.js";
 import { fetchContests, type Contest } from "./contests.js";
 import { notify } from "./notify.js";
 import type { Bounty } from "./types.js";
 
 interface Flags {
-  json: boolean; all: boolean; limit: number; min: number; minStars: number;
+  json: boolean; all: boolean; limit: number; min: number; minStars?: number;
   labels?: string[]; lang?: string; token?: string; help: boolean; gh: boolean;
   sort: "score" | "value" | "stars" | "fresh"; onlyNew: boolean;
   contests: boolean; notify?: string;
 }
 
 function parse(argv: string[]): Flags {
-  const f: Flags = { json: false, all: false, limit: 25, min: 0, minStars: 0, help: false, gh: false, sort: "score", onlyNew: false, contests: false };
+  const f: Flags = { json: false, all: false, limit: 25, min: 0, help: false, gh: false, sort: "score", onlyNew: false, contests: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--json") f.json = true;
@@ -43,7 +43,8 @@ Usage: realbounty [options]
 
   --lang <name>    restrict to a language (e.g. TypeScript, Rust, Python)
   --min <n>        only show bounties with a parsed amount >= n
-  --min-stars <n>  only show bounties whose repo has >= n stars
+  --min-stars <n>  only show bounties whose repo has >= n stars (default 50 when
+                   authenticated; --min-stars 0 shows every repo)
   --sort <k>       score (default) | value | stars | fresh
   --new            show only rows not shown on a previous run (for cron/alerts)
   --notify <url>   also POST the shown rows to a Slack, Discord or generic JSON webhook
@@ -102,12 +103,15 @@ async function main() {
   // Reputation first, for every candidate: it decides what is a farm before anything is shown or remembered.
   if (authed) ranked = await enrichReputation(ranked, gqlClient({ useGh, token }));
   const spamCount = ranked.filter((b) => b.spam).length;
-  let pool = preselect(ranked, f, f.onlyNew ? loadSeen() : new Set());
+  const minStars = resolveMinStars(f.minStars, authed && !f.all); // --all shows everything that is hidden by default
+  const lowStar = minStars > 0 ? ranked.filter((b) => !b.spam && (b.stars ?? 0) < minStars).length : 0;
+  let pool = preselect(ranked, { ...f, minStars }, f.onlyNew ? loadSeen() : new Set());
   // Verified amounts cost one request per issue, so only read them for rows that can still be shown.
   if (authed) pool = await enrichWithFunder(pool, get, Math.max(f.limit * 2, 40));
   const shown = finalize(pool, f);
   const lines = shown.map((b) => `• ${fmtAmount(b)}${b.funder ? ` (${b.funder})` : ""} · ${b.repo}${b.stars === undefined ? "" : ` (${fmtStars(b)}★)`} — ${b.title}\n  ${b.url}`);
   const footer = `${shown.length}${f.onlyNew ? " new" : ""} shown · ${spamCount} spam/farm filtered${f.all ? " (shown)" : ""}`
+    + (lowStar ? ` · ${lowStar} on repos under ${minStars}★ hidden${f.minStars === undefined ? " (--min-stars 0 shows them)" : ""}` : "")
     + (authed ? "" : "\ntip: set GITHUB_TOKEN or install the gh CLI to raise limits and read verified reward amounts.");
   await deliver(f, shown, "bounties", lines, table(shown), footer);
 }

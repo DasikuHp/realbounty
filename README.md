@@ -4,7 +4,7 @@ Find genuinely funded open-source bounties from your terminal, ranked by repo re
 
 As of late 2026 the public bounty boards are hard to use: aggregator APIs come back empty, and searching GitHub's `💎 Bounty` / `bounty` labels returns mostly *bounty farms* — repos with hundreds of auto-generated issues (`[wildcard] …`, `` `task phrase` — answer N linked question(s) ``, templated `[ Bounty $8k ] Fix main.py …`) that no one ever pays. `realbounty` does the filtering for you and surfaces the real, claimable work.
 
-In an authenticated run on 2026-12-07 it pulled 364 issues, hid 235 of them as farm spam, and attached a bot-verified amount to 50 of the rest — led by `coollabsio/coolify` (68k★), `getdozer/dozer`, `highlight/highlight` (9k★) and `go-gitea/gitea` (59k★).
+In an authenticated run on 2026-12-07 it pulled 364 issues, hid 235 of them as farm spam and 63 more on repos under 50★, and left 66 — 35 of them with a bot-verified amount — led by `coollabsio/coolify` (68k★), `getdozer/dozer`, `highlight/highlight` (9k★) and `go-gitea/gitea` (59k★).
 
 ## What makes it different
 
@@ -28,7 +28,8 @@ Requires Node >= 22.
 ```sh
 realbounty                          # top real bounties, reputation-ranked
 realbounty --lang Rust --min 200    # Rust, parsed amount >= 200
-realbounty --min-stars 500          # only well-established repos
+realbounty --min-stars 500          # only well-established repos (default floor: 50)
+realbounty --min-stars 0            # include near-starless repos too
 realbounty --sort value             # score (default) | value | stars | fresh
 realbounty --new                    # only what it has not shown you before
 realbounty --new --notify <url>     # ...and post it to Slack / Discord / any JSON webhook
@@ -84,6 +85,7 @@ Sources are the platforms' public JSON feeds: Sherlock, Code4rena and Cantina. P
 | Funder-bot announcement (Algora / Opire) with an amount | **verified amount**, ranked up |
 | Repo ≥ 2000★ / ≥ 300★ / ≥ 50★ | strong / medium / small boost |
 | Repo archived | hidden |
+| Repo under 50★ | hidden by default (`--min-stars 0` shows them) |
 | Repo < 120 days old and < 50★ | farm (hidden) |
 | Title like `[wildcard]`, `… — answer N linked question(s)`, `` `task` — … `` | farm (hidden) |
 | Spam label (`radar`, `sn`, `wildcard`) | farm (hidden) |
@@ -92,6 +94,8 @@ Sources are the platforms' public JSON feeds: Sherlock, Code4rena and Cantina. P
 | Amount only in the issue title | shown as unverified, not rewarded |
 | Reactions / comments / updated recently | ranked up |
 | Already assigned | ranked down |
+
+Repos under 50★ are hidden by default because a funder bot's comment only shows that a reward was announced, not that anyone will pay it: in the run above a 1★ repo carried an announced $10,000 bounty. The footer says how many rows the floor hid. It needs star counts, so it only applies when authenticated.
 
 The density rule is strict on purpose: farms collect stars quickly (one had 569★ at seven months old), so a repo needs both an audience and a year of history before "many bounties" stops counting against it. The repeated-title rule only down-ranks, because only a human can tell a legitimate bulk poster from a farm.
 
@@ -108,7 +112,7 @@ The density rule is strict on purpose: farms collect stars quickly (one had 569�
 
 ```sh
 npm install
-npm test        # vitest, 70 tests
+npm test        # vitest, 73 tests
 npm run build   # tsc -> dist/
 npm run dev     # build, then run
 ```

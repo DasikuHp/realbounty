@@ -198,3 +198,20 @@ describe("density rescue is conservative", () => {
     expect(small.spam).toBe(true);
   });
 });
+
+import { resolveMinStars, DEFAULT_MIN_STARS } from "../src/select.js";
+
+describe("default star filter", () => {
+  it("hides repos under the default floor once stars are known", () => {
+    expect(DEFAULT_MIN_STARS).toBe(50);
+    expect(resolveMinStars(undefined, true)).toBe(50);
+  });
+  it("is off without authentication, where no stars are known", () => {
+    expect(resolveMinStars(undefined, false)).toBe(0);
+  });
+  it("always yields to an explicit --min-stars, including 0", () => {
+    expect(resolveMinStars(0, true)).toBe(0);
+    expect(resolveMinStars(500, true)).toBe(500);
+    expect(resolveMinStars(500, false)).toBe(500);
+  });
+});
