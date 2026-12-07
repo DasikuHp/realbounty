@@ -30,6 +30,14 @@
     "hacktoberfest"
   ],
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/DasikuHp/realbounty.git"
+  },
+  "homepage": "https://github.com/DasikuHp/realbounty#readme",
+  "bugs": {
+    "url": "https://github.com/DasikuHp/realbounty/issues"
+  },
   "devDependencies": {
     "@types/node": "^22.10.2",
     "typescript": "^5.7.2",
