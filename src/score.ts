@@ -125,11 +125,17 @@ export function rankBounties(issues: RawIssue[]): Bounty[] {
     .sort(cmpBounty);
 }
 
-/** Funder-verified amount first, then score. Spam always last. */
+/**
+ * How far a bounty can be trusted to pay: 0 = reward announced by a funder that has paid before in
+ * this repo, 1 = reward announced but no payout on record, 2 = only a claim in the issue, 3 = spam.
+ */
+function trustTier(b: Bounty): number {
+  if (b.spam) return 3;
+  if (b.amount?.source !== "funder") return 2;
+  return (b.paid ?? 0) > 0 ? 0 : 1;
+}
+
+/** Most trustworthy first, then by score. Spam always last. */
 export function cmpBounty(a: Bounty, b: Bounty): number {
-  if (a.spam !== b.spam) return a.spam ? 1 : -1;
-  const fa = a.amount?.source === "funder" ? a.amount.value : -1;
-  const fb = b.amount?.source === "funder" ? b.amount.value : -1;
-  if (fb !== fa) return fb - fa;
-  return b.score - a.score;
+  return trustTier(a) - trustTier(b) || b.score - a.score;
 }

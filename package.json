@@ -1,6 +1,6 @@
 {
   "name": "realbounty",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Find genuinely funded open-source bounties and audit contests, and filter out the AI-generated bounty-farm spam.",
   "type": "module",
   "bin": {

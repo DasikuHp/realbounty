@@ -1,21 +1,17 @@
 import type { Bounty } from "./types.js";
 import type { RepoMeta } from "./reputation.js";
 import type { Gql } from "./github.js";
+import { REPO_NAME, repoArgs } from "./github.js";
 import { applyReputation } from "./reputation.js";
 import { cacheGet, cacheSet } from "./cache.js";
 import { cmpBounty } from "./score.js";
 
 const REPUTATION_TTL = 6 * 60 * 60 * 1000; // 6h
 const BATCH = 50;
-const REPO_NAME = /^[\w.-]+\/[\w.-]+$/;
 const FIELDS = "nameWithOwner stargazerCount isArchived isFork createdAt pushedAt";
 
 function repoQuery(repos: string[]): string {
-  const parts = repos.map((r, i) => {
-    const [owner, name] = r.split("/");
-    return `r${i}:repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(name)}){${FIELDS}}`;
-  });
-  return `query{${parts.join(" ")}}`;
+  return `query{${repos.map((r, i) => `r${i}:repository(${repoArgs(r)}){${FIELDS}}`).join(" ")}}`;
 }
 
 /** Fetch repo reputation for many repos: one GraphQL request per 50, with a 6h cache. */

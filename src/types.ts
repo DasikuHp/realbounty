@@ -37,6 +37,10 @@ export interface Bounty {
   archived?: boolean;
   repoCreatedAt?: string;
   repoPushedAt?: string;
+  attempts?: number;        // people working on it, per the funder bot (filled by enrichment)
+  prs?: number;             // pull requests already submitted that claim the reward
+  taken?: boolean;          // merged or already paid: nothing left to win
+  paid?: number;            // bounties the funder has actually paid out in this repo
   score: number;
   spam: boolean;
   densityOnly?: boolean;    // hidden only for "many bounties in one repo"; repo reputation may lift it

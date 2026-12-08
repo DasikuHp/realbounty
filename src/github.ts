@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { RawIssue, Bounty } from "./types.js";
 import type { Comment } from "./funder.js";
-import { parseFunderAmount } from "./funder.js";
+import { parseFunderAmount, parseBountyStatus } from "./funder.js";
 import { cmpBounty } from "./score.js";
 
 const API = "https://api.github.com";
@@ -100,28 +100,92 @@ export async function searchBounties(opts: SearchOpts, get: Getter): Promise<Raw
   return [...seen.values()];
 }
 
-export async function fetchComments(repo: string, issueNumber: number, get: Getter): Promise<Comment[]> {
-  try { return (await get(`/repos/${repo}/issues/${issueNumber}/comments`, { per_page: "100" })) as Comment[]; } catch { return []; }
+/** `owner/name`, restricted to the characters GitHub allows, so it is safe to embed in a query. */
+export const REPO_NAME = /^[\w.-]+\/[\w.-]+$/;
+
+/** GraphQL arguments selecting a repository: `owner:"o",name:"n"`. */
+export function repoArgs(repo: string): string {
+  const [owner, name] = repo.split("/");
+  return `owner:${JSON.stringify(owner)},name:${JSON.stringify(name)}`;
+}
+
+const COMMENT_BATCH = 15;
+const COMMENT_FIELDS = "nodes{id author{login __typename} body}";
+
+interface CommentNode { id: string; author?: { login?: string; __typename?: string } | null; body?: string }
+
+/** GraphQL names a bot `algora-pbc`; REST (and everything downstream) calls it `algora-pbc[bot]`. */
+function toComment(n: CommentNode): Comment {
+  const type = n.author?.__typename;
+  const login = n.author?.login ?? "";
+  return { user: { login: type === "Bot" ? `${login}[bot]` : login, type }, body: n.body ?? "" };
+}
+
+/**
+ * Read the comments of many issues in a few requests: the first 100 and the last 30 of each,
+ * 15 issues per GraphQL request. Keys are `owner/name#number`. A batch that fails is reported
+ * through `warn` and left out.
+ */
+export async function fetchCommentsBatch(
+  issues: { repo: string; number: number }[],
+  gql: Gql,
+  warn: (message: string) => void = (m) => process.stderr.write(`warning: ${m}\n`),
+): Promise<Map<string, Comment[]>> {
+  const out = new Map<string, Comment[]>();
+  const valid = issues.filter((i) => REPO_NAME.test(i.repo) && Number.isInteger(i.number));
+  for (let at = 0; at < valid.length; at += COMMENT_BATCH) {
+    const chunk = valid.slice(at, at + COMMENT_BATCH);
+    const parts = chunk.map((i, k) =>
+      `i${k}:repository(${repoArgs(i.repo)}){issue(number:${i.number}){head:comments(first:100){${COMMENT_FIELDS}} tail:comments(last:30){${COMMENT_FIELDS}}}}`);
+    let data: Record<string, any> | undefined;
+    try {
+      data = (await gql(`query{${parts.join(" ")}}`)).data;
+    } catch (e) {
+      warn(`could not read issue comments (${(e as Error).message.split("\n")[0]})`);
+      continue;
+    }
+    chunk.forEach((i, k) => {
+      const issue = data?.[`i${k}`]?.issue;
+      if (!issue) return;
+      const byId = new Map<string, CommentNode>();
+      for (const n of [...(issue.head?.nodes ?? []), ...(issue.tail?.nodes ?? [])]) byId.set(n.id, n);
+      out.set(`${i.repo}#${i.number}`, [...byId.values()].map(toComment));
+    });
+  }
+  return out;
 }
 
 const issueNo = (url: string) => parseInt(url.split("/").pop() ?? "", 10);
-const COMMENT_CONCURRENCY = 5;
 
-/** Read each candidate's funder-bot comment to attach the verified reward, then re-rank. */
-export async function enrichWithFunder(bounties: Bounty[], get: Getter, max = 25): Promise<Bounty[]> {
-  const targets = bounties.filter((b) => !b.spam).slice(0, max);
-  for (let i = 0; i < targets.length; i += COMMENT_CONCURRENCY) {
-    await Promise.all(targets.slice(i, i + COMMENT_CONCURRENCY).map(async (b) => {
-      const n = issueNo(b.url);
-      if (!Number.isFinite(n)) return;
-      const found = parseFunderAmount(await fetchComments(b.repo, n, get));
-      if (found) {
-        b.amount = found.amount;     // trusted amount overrides any title claim
-        b.funder = found.funder;
-        b.score += 8;
-        b.reasons.push(`verified ${found.funder} bounty ${found.amount.raw}`);
-      }
-    }));
+/**
+ * Extra score for the size of a verified reward: +3 per doubling above $25, capped ($50 → 3,
+ * $200 → 9, $1,000 → 16). Sized so a big untouched reward outranks a small one with more chatter.
+ */
+const amountBonus = (value: number) => Math.min(24, Math.max(0, Math.round(3 * Math.log2(value / 25))));
+
+/**
+ * Read every candidate's funder-bot comments to attach the verified reward and how contested it is
+ * (people attempting it, PRs already claiming it, already awarded), then re-rank.
+ */
+export async function enrichWithFunder(bounties: Bounty[], gql: Gql): Promise<Bounty[]> {
+  const targets = bounties.filter((b) => !b.spam && Number.isInteger(issueNo(b.url)));
+  const comments = await fetchCommentsBatch(targets.map((b) => ({ repo: b.repo, number: issueNo(b.url) })), gql);
+  for (const b of targets) {
+    const thread = comments.get(`${b.repo}#${issueNo(b.url)}`) ?? [];
+    const found = parseFunderAmount(thread);
+    if (found) {
+      b.amount = found.amount;     // trusted amount overrides any title claim
+      b.funder = found.funder;
+      b.score += 8 + amountBonus(found.amount.value);
+      b.reasons.push(`verified ${found.funder} bounty ${found.amount.raw}`);
+    }
+    const status = parseBountyStatus(thread);
+    if (!status) continue;
+    Object.assign(b, status);
+    if (status.taken) b.reasons.push("already merged or awarded");
+    else if (status.prs) { b.score -= 5 * Math.min(status.prs, 4); b.reasons.push(`${status.prs} PR(s) already claim it`); }
+    else if (status.attempts) { b.score -= 2 * Math.min(status.attempts, 4); b.reasons.push(`${status.attempts} people attempting it`); }
+    else if (found) { b.score += 6; b.reasons.push("nobody working on it yet"); }
   }
   return [...bounties].sort(cmpBounty);
 }

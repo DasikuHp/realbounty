@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { searchBounties, enrichWithFunder, ghAvailable, getter, gqlClient, DEFAULT_LABELS } from "./github.js";
 import { enrichReputation } from "./enrich.js";
+import { enrichPayouts } from "./payouts.js";
 import { remember, loadSeen, splitNew } from "./watch.js";
 import { preselect, finalize, resolveMinStars } from "./select.js";
 import { rankBounties } from "./score.js";
@@ -53,7 +54,8 @@ Usage: realbounty [options]
                    bounties; honours --min, --sort fresh, --new, --all (adds ended), --json
   --label <l>      bounty label to search (repeatable; default: ${DEFAULT_LABELS.join(", ")})
   --gh             use the gh CLI for auth/transport (auto when no token)
-  --all            include the spam/farm issues that are hidden by default
+  --all            include everything hidden by default: spam/farm issues, bounties
+                   already awarded, and repos under the star floor
   --limit <n>      max rows to print (default 25)
   --json           machine-readable output
   --token <t>      GitHub token (or set GITHUB_TOKEN; raises rate limits and
@@ -67,8 +69,10 @@ function fmtMoney(value: number, currency: string): string {
   return `${currency || "?"}${v}`.replace("$$", "$");
 }
 
+/** The reward; a trailing "?" marks an amount that is only claimed in the issue, not announced by a funder bot. */
 function fmtAmount(b: Bounty): string {
-  return b.amount ? fmtMoney(b.amount.value, b.amount.currency) : "—";
+  if (!b.amount) return "—";
+  return fmtMoney(b.amount.value, b.amount.currency) + (b.amount.source === "funder" ? "" : "?");
 }
 
 function fmtStars(b: Bounty): string {
@@ -82,9 +86,22 @@ function renderTable(head: string[], data: string[][]): string {
   return [line(head), widths.map((w) => "-".repeat(w)).join("  "), ...data.map(line)].join("\n");
 }
 
+/** How many bounties the funder has paid out in this repo; "·" when that is not known. */
+function fmtPaid(b: Bounty): string {
+  return b.paid === undefined ? "·" : `${b.paid}×`;
+}
+
+/** Whether the bounty can still be won, per the funder bot; "·" when no funder bot spoke. */
+function fmtStatus(b: Bounty): string {
+  if (b.taken) return "awarded";
+  if (b.prs) return `${b.prs} PR${b.prs > 1 ? "s" : ""}`;
+  if (b.attempts) return `${b.attempts} trying`;
+  return b.funder ? "free" : "·";
+}
+
 function table(rows: Bounty[]): string {
-  return renderTable(["AMOUNT", "STARS", "REPO", "TITLE", "URL"],
-    rows.map((b) => [fmtAmount(b), fmtStars(b), b.repo, b.title.slice(0, 46), b.url]));
+  return renderTable(["AMOUNT", "PAID", "STATUS", "STARS", "REPO", "TITLE", "URL"],
+    rows.map((b) => [fmtAmount(b), fmtPaid(b), fmtStatus(b), fmtStars(b), b.repo, b.title.slice(0, 40), b.url]));
 }
 
 async function main() {
@@ -101,17 +118,21 @@ async function main() {
   const authed = !!token || useGh;
   if (authed && !f.json) process.stderr.write("reading repo reputation and funder comments...\n");
   // Reputation first, for every candidate: it decides what is a farm before anything is shown or remembered.
-  if (authed) ranked = await enrichReputation(ranked, gqlClient({ useGh, token }));
+  const gql = gqlClient({ useGh, token });
+  if (authed) ranked = await enrichReputation(ranked, gql);
   const spamCount = ranked.filter((b) => b.spam).length;
   const minStars = resolveMinStars(f.minStars, authed && !f.all); // --all shows everything that is hidden by default
   const lowStar = minStars > 0 ? ranked.filter((b) => !b.spam && (b.stars ?? 0) < minStars).length : 0;
   let pool = preselect(ranked, { ...f, minStars }, f.onlyNew ? loadSeen() : new Set());
-  // Verified amounts cost one request per issue, so only read them for rows that can still be shown.
-  if (authed) pool = await enrichWithFunder(pool, get, Math.max(f.limit * 2, 40));
+  // Funder comments say what is really offered and whether it can still be won; payout history says whether it gets paid.
+  if (authed) pool = await enrichPayouts(await enrichWithFunder(pool, gql), gql);
+  const takenCount = f.all ? 0 : pool.filter((b) => b.taken).length;
   const shown = finalize(pool, f);
-  const lines = shown.map((b) => `• ${fmtAmount(b)}${b.funder ? ` (${b.funder})` : ""} · ${b.repo}${b.stars === undefined ? "" : ` (${fmtStars(b)}★)`} — ${b.title}\n  ${b.url}`);
+  const lines = shown.map((b) => `• ${fmtAmount(b)}${b.funder ? ` (${b.funder}, ${fmtStatus(b)}${b.paid === undefined ? "" : `, ${b.paid} paid before`})` : ""} · ${b.repo}${b.stars === undefined ? "" : ` (${fmtStars(b)}★)`} — ${b.title}\n  ${b.url}`);
   const footer = `${shown.length}${f.onlyNew ? " new" : ""} shown · ${spamCount} spam/farm filtered${f.all ? " (shown)" : ""}`
+    + (takenCount ? ` · ${takenCount} already awarded hidden` : "")
     + (lowStar ? ` · ${lowStar} on repos under ${minStars}★ hidden${f.minStars === undefined ? " (--min-stars 0 shows them)" : ""}` : "")
+    + "\nAMOUNT with ? = only claimed in the issue, not announced by a funder bot · PAID = bounties this repo has paid before"
     + (authed ? "" : "\ntip: set GITHUB_TOKEN or install the gh CLI to raise limits and read verified reward amounts.");
   await deliver(f, shown, "bounties", lines, table(shown), footer);
 }

@@ -17,9 +17,10 @@ export function preselect(ranked: Bounty[], f: Pick<SelectFlags, "all" | "onlyNe
   return pool;
 }
 
-/** Amount filter, ordering and row cap; runs after funder amounts are attached. */
-export function finalize(pool: Bounty[], f: Pick<SelectFlags, "min" | "sort" | "limit">): Bounty[] {
-  const rows = f.min > 0 ? pool.filter((b) => (b.amount?.value ?? 0) >= f.min) : [...pool];
+/** Drops already-awarded bounties, then amount filter, ordering and row cap; runs after funder comments are read. */
+export function finalize(pool: Bounty[], f: Pick<SelectFlags, "all" | "min" | "sort" | "limit">): Bounty[] {
+  const open = f.all ? pool : pool.filter((b) => !b.taken);
+  const rows = f.min > 0 ? open.filter((b) => (b.amount?.value ?? 0) >= f.min) : [...open];
   if (f.sort === "stars") rows.sort((a, b) => (b.stars ?? -1) - (a.stars ?? -1));
   else if (f.sort === "value") rows.sort((a, b) => (b.amount?.value ?? -1) - (a.amount?.value ?? -1));
   else if (f.sort === "fresh") rows.sort((a, b) => +new Date(b.updatedAt) - +new Date(a.updatedAt));
